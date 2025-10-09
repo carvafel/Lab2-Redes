@@ -1,211 +1,342 @@
-#define _POSIX_C_SOURCE 200809L
-#include <arpa/inet.h>
-#include <errno.h>
-#include <netinet/in.h>
-#include <signal.h>
-#include <stdbool.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <sys/socket.h>
-#include <sys/types.h>
-#include <unistd.h>
+// Definiciones de system calls
+#define SYS_write 1
+#define SYS_socket 41
+#define SYS_bind 49
+#define SYS_sendto 44
+#define SYS_recvfrom 45
+#define SYS_exit 60
 
+// Constantes de red
+#define AF_INET 2
+#define SOCK_DGRAM 2
+#define INADDR_ANY 0
+
+// Constantes del programa
+#define MAX_DATAGRAM 2048
 #define DEFAULT_PORT 9000
 #define MAX_TOPICS 64
 #define MAX_TOPIC_LEN 64
 #define MAX_SUBSCRIBERS_PER_TOPIC 256
-#define MAX_DATAGRAM 2048
 
+// Estructuras básicas
+typedef unsigned int uint32_t;
+typedef unsigned short uint16_t;
+typedef unsigned long size_t;
+typedef int socklen_t;
+typedef int ssize_t;
+
+struct sockaddr_in {
+    uint16_t sin_family;
+    uint16_t sin_port;
+    uint32_t sin_addr;
+    char sin_zero[8];
+};
+
+// Estructura para suscriptores
 typedef struct {
-	struct sockaddr_in addr;
-	bool in_use;
+    struct sockaddr_in addr;
+    int in_use;
 } Subscriber;
 
+// Arrays globales para gestión de temas y suscriptores
 static char topics[MAX_TOPICS][MAX_TOPIC_LEN];
-static int num_topics = 0;
+static int topic_count = 0;
 static Subscriber subscribers[MAX_TOPICS][MAX_SUBSCRIBERS_PER_TOPIC];
-static volatile sig_atomic_t keep_running = 1;
+static int subscriber_counts[MAX_TOPICS];
+static int sockfd;
 
-static void handle_sigint(int sig) {
-	(void)sig;
-	keep_running = 0;
+// Función para hacer system calls
+static long syscall(long number, long arg1, long arg2, long arg3, long arg4, long arg5, long arg6) {
+    long ret;
+    __asm__ volatile (
+        "movq %1, %%rax\n\t"
+        "movq %2, %%rdi\n\t"
+        "movq %3, %%rsi\n\t"
+        "movq %4, %%rdx\n\t"
+        "movq %5, %%r10\n\t"
+        "movq %6, %%r8\n\t"
+        "movq %7, %%r9\n\t"
+        "syscall\n\t"
+        "movq %%rax, %0"
+        : "=m" (ret)
+        : "m" (number), "m" (arg1), "m" (arg2), "m" (arg3), "m" (arg4), "m" (arg5), "m" (arg6)
+        : "rax", "rdi", "rsi", "rdx", "r10", "r8", "r9", "rcx", "r11", "memory"
+    );
+    return ret;
 }
 
+// Implementaciones básicas
+static void my_exit(int status) {
+    syscall(SYS_exit, status, 0, 0, 0, 0, 0);
+}
+
+static ssize_t my_write(int fd, const void *buf, size_t count) {
+    return syscall(SYS_write, fd, (long)buf, count, 0, 0, 0);
+}
+
+static int my_socket(int domain, int type, int protocol) {
+    return syscall(SYS_socket, domain, type, protocol, 0, 0, 0);
+}
+
+static int my_bind(int sockfd, const struct sockaddr_in *addr, socklen_t addrlen) {
+    return syscall(SYS_bind, sockfd, (long)addr, addrlen, 0, 0, 0);
+}
+
+static ssize_t my_sendto(int sockfd, const void *buf, size_t len, int flags,
+                        const struct sockaddr_in *dest_addr, socklen_t addrlen) {
+    return syscall(SYS_sendto, sockfd, (long)buf, len, flags, (long)dest_addr, addrlen);
+}
+
+static ssize_t my_recvfrom(int sockfd, void *buf, size_t len, int flags,
+                          struct sockaddr_in *src_addr, socklen_t *addrlen) {
+    return syscall(SYS_recvfrom, sockfd, (long)buf, len, flags, (long)src_addr, (long)addrlen);
+}
+
+// Implementación básica de strlen
+static int my_strlen(const char *s) {
+    int len = 0;
+    while (s[len]) len++;
+    return len;
+}
+
+// Implementación básica de strncmp
+static int my_strncmp(const char *s1, const char *s2, int n) {
+    for (int i = 0; i < n; i++) {
+        if (s1[i] != s2[i]) {
+            return s1[i] - s2[i];
+        }
+        if (s1[i] == 0) break;
+    }
+    return 0;
+}
+
+// Implementación básica de strcmp
+static int my_strcmp(const char *s1, const char *s2) {
+    while (*s1 && *s2 && *s1 == *s2) {
+        s1++;
+        s2++;
+    }
+    return *s1 - *s2;
+}
+
+// Implementación básica de strchr
+static char* my_strchr(const char *s, int c) {
+    while (*s) {
+        if (*s == c) return (char*)s;
+        s++;
+    }
+    return (*s == c) ? (char*)s : 0;
+}
+
+// Implementación básica de memcpy
+static void* my_memcpy(void *dest, const void *src, int n) {
+    char *d = (char*)dest;
+    const char *s = (const char*)src;
+    for (int i = 0; i < n; i++) {
+        d[i] = s[i];
+    }
+    return dest;
+}
+
+// Implementación básica de memset
+static void* my_memset(void *s, int c, int n) {
+    char *p = (char*)s;
+    for (int i = 0; i < n; i++) {
+        p[i] = c;
+    }
+    return s;
+}
+
+// Implementación básica de htons
+static uint16_t my_htons(uint16_t hostshort) {
+    return ((hostshort & 0xFF) << 8) | ((hostshort >> 8) & 0xFF);
+}
+
+// Implementación básica de htonl
+static uint32_t my_htonl(uint32_t hostlong) {
+    return ((hostlong & 0xFF) << 24) | 
+           (((hostlong >> 8) & 0xFF) << 16) |
+           (((hostlong >> 16) & 0xFF) << 8) |
+           ((hostlong >> 24) & 0xFF);
+}
+
+// Función para eliminar espacios en blanco del final
 static void rstrip(char *s) {
-	int n = strlen(s);
-	while (n > 0 && (s[n-1] == '\n' || s[n-1] == '\r' || s[n-1] == ' ' || s[n-1] == '\t')) {
-		s[--n] = '\0';
-	}
+    int n = my_strlen(s);
+    while (n > 0 && (s[n-1] == '\n' || s[n-1] == '\r' || s[n-1] == ' ' || s[n-1] == '\t')) {
+        s[--n] = 0;
+    }
 }
 
+// Función para encontrar el índice de un tema
 static int find_topic_index(const char *topic) {
-	for (int i = 0; i < num_topics; ++i) {
-		if (strncmp(topics[i], topic, MAX_TOPIC_LEN) == 0) {
-			return i;
-		}
-	}
-	return -1;
+    for (int i = 0; i < topic_count; i++) {
+        if (my_strcmp(topics[i], topic) == 0) {
+            return i;
+        }
+    }
+    return -1;
 }
 
-static int ensure_topic_index(const char *topic) {
-	int idx = find_topic_index(topic);
-	if (idx >= 0) return idx;
-	if (num_topics >= MAX_TOPICS) return -1;
-	
-	strncpy(topics[num_topics], topic, MAX_TOPIC_LEN - 1);
-	topics[num_topics][MAX_TOPIC_LEN - 1] = '\0';
-	
-	// Inicializar slots de suscriptores
-	for (int j = 0; j < MAX_SUBSCRIBERS_PER_TOPIC; ++j) {
-		subscribers[num_topics][j].in_use = false;
-	}
-	return num_topics++;
+// Función para crear un nuevo tema
+static int create_topic(const char *topic) {
+    if (topic_count >= MAX_TOPICS) {
+        return -1;
+    }
+    int len = my_strlen(topic);
+    if (len >= MAX_TOPIC_LEN) {
+        return -1;
+    }
+    my_memcpy(topics[topic_count], topic, len);
+    topics[topic_count][len] = 0;
+    subscriber_counts[topic_count] = 0;
+    return topic_count++;
 }
 
-static void add_subscriber(int topic_idx, const struct sockaddr_in *addr) {
-	// Evitar duplicados
-	for (int i = 0; i < MAX_SUBSCRIBERS_PER_TOPIC; ++i) {
-		if (subscribers[topic_idx][i].in_use &&
-		    subscribers[topic_idx][i].addr.sin_addr.s_addr == addr->sin_addr.s_addr &&
-		    subscribers[topic_idx][i].addr.sin_port == addr->sin_port) {
-			return;
-		}
-	}
-	
-	// Agregar nuevo suscriptor
-	for (int i = 0; i < MAX_SUBSCRIBERS_PER_TOPIC; ++i) {
-		if (!subscribers[topic_idx][i].in_use) {
-			subscribers[topic_idx][i].addr = *addr;
-			subscribers[topic_idx][i].in_use = true;
-			return;
-		}
-	}
-	fprintf(stderr, "[WARN] Lista de suscriptores llena para el tema '%s'\n", topics[topic_idx]);
+// Función para agregar un suscriptor a un tema
+static int add_subscriber(int topic_idx, const struct sockaddr_in *addr) {
+    if (topic_idx < 0 || topic_idx >= topic_count) {
+        return -1;
+    }
+    if (subscriber_counts[topic_idx] >= MAX_SUBSCRIBERS_PER_TOPIC) {
+        return -1;
+    }
+    
+    // Verificar si ya existe
+    for (int i = 0; i < subscriber_counts[topic_idx]; i++) {
+        if (subscribers[topic_idx][i].addr.sin_addr == addr->sin_addr &&
+            subscribers[topic_idx][i].addr.sin_port == addr->sin_port) {
+            return 0; // Ya existe
+        }
+    }
+    
+    // Agregar nuevo suscriptor
+    int idx = subscriber_counts[topic_idx];
+    subscribers[topic_idx][idx].addr = *addr;
+    subscribers[topic_idx][idx].in_use = 1;
+    subscriber_counts[topic_idx]++;
+    return 1;
 }
 
-static void forward_message(int sockfd, int topic_idx, const char *topic, const char *payload) {
-	char outbuf[MAX_DATAGRAM];
-	int n = snprintf(outbuf, sizeof(outbuf), "MSG %s|%s", topic, payload);
-	if (n < 0) return;
-	if (n >= (int)sizeof(outbuf)) {
-		fprintf(stderr, "[WARN] Mensaje truncado para el tema '%s'\n", topic);
-		n = (int)sizeof(outbuf) - 1;
-	}
-	
-	for (int i = 0; i < MAX_SUBSCRIBERS_PER_TOPIC; ++i) {
-		if (!subscribers[topic_idx][i].in_use) continue;
-		const struct sockaddr_in *dst = &subscribers[topic_idx][i].addr;
-		ssize_t sent = sendto(sockfd, outbuf, (size_t)n, 0, 
-		                     (const struct sockaddr *)dst, sizeof(*dst));
-		if (sent < 0) {
-			perror("sendto");
-		}
-	}
+// Función para reenviar mensaje a todos los suscriptores de un tema
+static void forward_message(int topic_idx, const char *message) {
+    if (topic_idx < 0 || topic_idx >= topic_count) {
+        return;
+    }
+    
+    char msg_buf[MAX_DATAGRAM];
+    int pos = 0;
+    
+    // "MSG "
+    msg_buf[pos++] = 'M';
+    msg_buf[pos++] = 'S';
+    msg_buf[pos++] = 'G';
+    msg_buf[pos++] = ' ';
+    
+    // topic
+    const char *t = topics[topic_idx];
+    while (*t) {
+        msg_buf[pos++] = *t++;
+    }
+    
+    // "|"
+    msg_buf[pos++] = '|';
+    
+    // message
+    const char *m = message;
+    while (*m) {
+        msg_buf[pos++] = *m++;
+    }
+    
+    msg_buf[pos] = 0;
+    
+    // Enviar a todos los suscriptores
+    for (int i = 0; i < subscriber_counts[topic_idx]; i++) {
+        if (subscribers[topic_idx][i].in_use) {
+            my_sendto(sockfd, msg_buf, pos, 0, &subscribers[topic_idx][i].addr, sizeof(struct sockaddr_in));
+        }
+    }
 }
 
-static void usage(const char *prog) {
-	fprintf(stderr, "Uso: %s <puerto>\n", prog);
-	fprintf(stderr, "Si se omite <puerto>, se usa por defecto %d.\n", DEFAULT_PORT);
-}
+// Función principal simplificada
+void _start() {
+    int port = DEFAULT_PORT;
+    
+    sockfd = my_socket(AF_INET, SOCK_DGRAM, 0);
+    if (sockfd < 0) {
+        my_exit(1);
+    }
 
-int main(int argc, char **argv) {
-	int port = DEFAULT_PORT;
-	if (argc >= 2) {
-		port = atoi(argv[1]);
-		if (port <= 0 || port > 65535) {
-			usage(argv[0]);
-			return EXIT_FAILURE;
-		}
-	}
+    struct sockaddr_in srv;
+    my_memset(&srv, 0, sizeof(srv));
+    srv.sin_family = AF_INET;
+    srv.sin_addr = my_htonl(INADDR_ANY);
+    srv.sin_port = my_htons(port);
 
-	struct sigaction sa;
-	memset(&sa, 0, sizeof(sa));
-	sa.sa_handler = handle_sigint;
-	sigaction(SIGINT, &sa, NULL);
+    if (my_bind(sockfd, &srv, sizeof(srv)) < 0) {
+        my_exit(1);
+    }
 
-	int sockfd = socket(AF_INET, SOCK_DGRAM, 0);
-	if (sockfd < 0) {
-		perror("socket");
-		return EXIT_FAILURE;
-	}
+    char buf[MAX_DATAGRAM];
+    while (1) {
+        struct sockaddr_in src;
+        socklen_t srclen = sizeof(src);
+        ssize_t n = my_recvfrom(sockfd, buf, sizeof(buf) - 1, 0, &src, &srclen);
+        if (n < 0) {
+            continue;
+        }
+        buf[n] = 0;
+        rstrip(buf);
 
-	struct sockaddr_in srv;
-	memset(&srv, 0, sizeof(srv));
-	srv.sin_family = AF_INET;
-	srv.sin_addr.s_addr = htonl(INADDR_ANY);
-	srv.sin_port = htons((uint16_t)port);
+        // Procesar mensaje SUB
+        if (my_strncmp(buf, "SUB ", 4) == 0) {
+            const char *topic = buf + 4;
+            if (*topic == 0) {
+                continue;
+            }
+            
+            int topic_idx = find_topic_index(topic);
+            if (topic_idx == -1) {
+                topic_idx = create_topic(topic);
+            }
+            
+            if (topic_idx >= 0) {
+                add_subscriber(topic_idx, &src);
+                my_write(1, "SUB received for topic: ", 24);
+                my_write(1, topic, my_strlen(topic));
+                my_write(1, "\n", 1);
+            }
+            continue;
+        }
 
-	if (bind(sockfd, (struct sockaddr *)&srv, sizeof(srv)) < 0) {
-		perror("bind");
-		close(sockfd);
-		return EXIT_FAILURE;
-	}
+        // Procesar mensaje PUB
+        if (my_strncmp(buf, "PUB ", 4) == 0) {
+            const char *p = buf + 4;
+            const char *bar = my_strchr(p, '|');
+            if (!bar) {
+                continue;
+            }
+            char topic[64];
+            int tlen = bar - p;
+            if (tlen == 0 || tlen >= 64) {
+                continue;
+            }
+            my_memcpy(topic, p, tlen);
+            topic[tlen] = 0;
+            const char *payload = bar + 1;
+            
+            int topic_idx = find_topic_index(topic);
+            if (topic_idx >= 0) {
+                forward_message(topic_idx, payload);
+                my_write(1, "PUB received and forwarded: ", 28);
+                my_write(1, topic, my_strlen(topic));
+                my_write(1, " -> ", 4);
+                my_write(1, payload, my_strlen(payload));
+                my_write(1, "\n", 1);
+            }
+            continue;
+        }
+    }
 
-	printf("[BROKER] Broker UDP escuchando en 0.0.0.0:%d\n", port);
-	printf("Protocolo: SUB <tema> | PUB <tema>|<mensaje>\n");
-
-	char buf[MAX_DATAGRAM];
-	while (keep_running) {
-		struct sockaddr_in src;
-		socklen_t srclen = sizeof(src);
-		ssize_t n = recvfrom(sockfd, buf, sizeof(buf) - 1, 0, 
-		                     (struct sockaddr *)&src, &srclen);
-		if (n < 0) {
-			if (errno == EINTR && !keep_running) break;
-			perror("recvfrom");
-			continue;
-		}
-		buf[n] = '\0';
-		rstrip(buf);
-
-		if (strncmp(buf, "SUB ", 4) == 0) {
-			const char *topic = buf + 4;
-			if (*topic == '\0') {
-				fprintf(stderr, "[WARN] Tema vacío en SUB\n");
-				continue;
-			}
-			int idx = ensure_topic_index(topic);
-			if (idx < 0) {
-				fprintf(stderr, "[ERROR] Tabla de temas llena, no se puede agregar '%s'\n", topic);
-				continue;
-			}
-			add_subscriber(idx, &src);
-			char ip[INET_ADDRSTRLEN];
-			inet_ntop(AF_INET, &src.sin_addr, ip, sizeof(ip));
-			printf("[SUB] %s:%u -> '%s'\n", ip, ntohs(src.sin_port), topics[idx]);
-			continue;
-		}
-
-		if (strncmp(buf, "PUB ", 4) == 0) {
-			const char *p = buf + 4;
-			const char *bar = strchr(p, '|');
-			if (!bar) {
-				fprintf(stderr, "[WARN] PUB malformado (falta '|'): %s\n", buf);
-				continue;
-			}
-			char topic[MAX_TOPIC_LEN];
-			size_t tlen = (size_t)(bar - p);
-			if (tlen == 0 || tlen >= sizeof(topic)) {
-				fprintf(stderr, "[WARN] Longitud de tema inválida en PUB\n");
-				continue;
-			}
-			memcpy(topic, p, tlen);
-			topic[tlen] = '\0';
-			const char *payload = bar + 1;
-			int idx = find_topic_index(topic);
-			if (idx < 0) {
-				// Sin suscriptores aún; se acepta pero no hay nada que reenviar
-				continue;
-			}
-			forward_message(sockfd, idx, topic, payload);
-			continue;
-		}
-
-		fprintf(stderr, "[WARN] Comando desconocido: %s\n", buf);
-	}
-
-	printf("\n[BROKER] Cerrando servidor.\n");
-	close(sockfd);
-	return EXIT_SUCCESS;
+    my_exit(0);
 }

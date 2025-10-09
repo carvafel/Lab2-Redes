@@ -1,89 +1,276 @@
-#define _POSIX_C_SOURCE 200809L
-#include <arpa/inet.h>
-#include <netinet/in.h>
-#include <signal.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <sys/socket.h>
-#include <unistd.h>
+// Definiciones de system calls
+#define SYS_read 0
+#define SYS_write 1
+#define SYS_socket 41
+#define SYS_bind 49
+#define SYS_sendto 44
+#define SYS_exit 60
 
+// Constantes de red
+#define AF_INET 2
+#define SOCK_DGRAM 2
+#define INADDR_ANY 0
+
+// Constantes del programa
 #define MAX_DATAGRAM 2048
 
-static volatile sig_atomic_t keep_running = 1;
+// Variable para determinar qué publisher ejecutar
+// Se puede cambiar durante la compilación con -DPUBLISHER2=1
+#ifndef PUBLISHER2
+#define PUBLISHER2 0
+#endif
 
-static void handle_sigint(int sig) {
-	(void)sig;
-	keep_running = 0;
+// Estructuras básicas
+typedef unsigned int uint32_t;
+typedef unsigned short uint16_t;
+typedef unsigned long size_t;
+typedef int socklen_t;
+typedef int ssize_t;
+
+struct sockaddr_in {
+    uint16_t sin_family;
+    uint16_t sin_port;
+    uint32_t sin_addr;
+    char sin_zero[8];
+};
+
+// Función para hacer system calls
+static long syscall(long number, long arg1, long arg2, long arg3, long arg4, long arg5, long arg6) {
+    long ret;
+    __asm__ volatile (
+        "movq %1, %%rax\n\t"
+        "movq %2, %%rdi\n\t"
+        "movq %3, %%rsi\n\t"
+        "movq %4, %%rdx\n\t"
+        "movq %5, %%r10\n\t"
+        "movq %6, %%r8\n\t"
+        "movq %7, %%r9\n\t"
+        "syscall\n\t"
+        "movq %%rax, %0"
+        : "=m" (ret)
+        : "m" (number), "m" (arg1), "m" (arg2), "m" (arg3), "m" (arg4), "m" (arg5), "m" (arg6)
+        : "rax", "rdi", "rsi", "rdx", "r10", "r8", "r9", "rcx", "r11", "memory"
+    );
+    return ret;
 }
 
-int main(int argc, char **argv) {
-	if (argc < 4) {
-		fprintf(stderr, "Uso: %s <ip_broker> <puerto_broker> <tema> [--count N] [--interval-ms M]\n", argv[0]);
-		return EXIT_FAILURE;
-	}
+// Implementaciones básicas
+static void my_exit(int status) {
+    syscall(SYS_exit, status, 0, 0, 0, 0, 0);
+}
 
-	const char *broker_ip = argv[1];
-	int broker_port = atoi(argv[2]);
-	const char *topic = argv[3];
+static ssize_t my_write(int fd, const void *buf, size_t count) {
+    return syscall(SYS_write, fd, (long)buf, count, 0, 0, 0);
+}
 
-	// Parámetros opcionales
-	int count = 0; // 0 = modo stdin
-	unsigned interval_ms = 500;
+static ssize_t my_read(int fd, void *buf, size_t count) {
+    return syscall(SYS_read, fd, (long)buf, count, 0, 0, 0);
+}
 
-	for (int i = 4; i < argc; ++i) {
-		if (strcmp(argv[i], "--count") == 0 && i + 1 < argc) {
-			count = atoi(argv[++i]);
-		} else if (strcmp(argv[i], "--interval-ms") == 0 && i + 1 < argc) {
-			interval_ms = atoi(argv[++i]);
-		}
-	}
+static int my_socket(int domain, int type, int protocol) {
+    return syscall(SYS_socket, domain, type, protocol, 0, 0, 0);
+}
 
-	// Configurar manejo de señales
-	signal(SIGINT, handle_sigint);
+static int my_bind(int sockfd, const struct sockaddr_in *addr, socklen_t addrlen) {
+    return syscall(SYS_bind, sockfd, (long)addr, addrlen, 0, 0, 0);
+}
 
-	// Crear socket UDP
-	int sockfd = socket(AF_INET, SOCK_DGRAM, 0);
-	if (sockfd < 0) {
-		perror("socket");
-		return EXIT_FAILURE;
-	}
+static ssize_t my_sendto(int sockfd, const void *buf, size_t len, int flags,
+                        const struct sockaddr_in *dest_addr, socklen_t addrlen) {
+    return syscall(SYS_sendto, sockfd, (long)buf, len, flags, (long)dest_addr, addrlen);
+}
 
-	// Configurar dirección del broker
-	struct sockaddr_in broker;
-	memset(&broker, 0, sizeof(broker));
-	broker.sin_family = AF_INET;
-	broker.sin_port = htons(broker_port);
-	inet_pton(AF_INET, broker_ip, &broker.sin_addr);
+// Implementación básica de strlen
+static int my_strlen(const char *s) {
+    int len = 0;
+    while (s[len]) len++;
+    return len;
+}
 
-	printf("[PUBLISHER] Conectado a broker %s:%d, tema '%s'\n", broker_ip, broker_port, topic);
+// Implementación básica de strcmp
+static int my_strcmp(const char *s1, const char *s2) {
+    while (*s1 && *s2 && *s1 == *s2) {
+        s1++;
+        s2++;
+    }
+    return *s1 - *s2;
+}
 
-	char buf[MAX_DATAGRAM];
-	
-	if (count > 0) {
-		// Modo automático: enviar N mensajes
-		for (int i = 1; i <= count && keep_running; ++i) {
-			snprintf(buf, sizeof(buf), "PUB %s|Mensaje %d", topic, i);
-			sendto(sockfd, buf, strlen(buf), 0, (struct sockaddr *)&broker, sizeof(broker));
-			printf("[PUBLISH] Mensaje %d enviado\n", i);
-			usleep(interval_ms * 1000);
-		}
-		printf("[PUBLISHER] Completado.\n");
-	} else {
-		// Modo interactivo: leer desde stdin
-		printf("Ingrese mensajes (Ctrl+D para terminar):\n");
-		char line[1500];
-		while (keep_running && fgets(line, sizeof(line), stdin)) {
-			// Eliminar salto de línea
-			line[strcspn(line, "\n")] = 0;
-			if (strlen(line) == 0) continue;
-			
-			snprintf(buf, sizeof(buf), "PUB %s|%s", topic, line);
-			sendto(sockfd, buf, strlen(buf), 0, (struct sockaddr *)&broker, sizeof(broker));
-			printf("[PUBLISH] %s\n", line);
-		}
-	}
+// Implementación básica de memcpy
+static void* my_memcpy(void *dest, const void *src, int n) {
+    char *d = (char*)dest;
+    const char *s = (const char*)src;
+    for (int i = 0; i < n; i++) {
+        d[i] = s[i];
+    }
+    return dest;
+}
 
-	close(sockfd);
-	return EXIT_SUCCESS;
+// Implementación básica de memset
+static void* my_memset(void *s, int c, int n) {
+    char *p = (char*)s;
+    for (int i = 0; i < n; i++) {
+        p[i] = c;
+    }
+    return s;
+}
+
+// Implementación básica de htons
+static uint16_t my_htons(uint16_t hostshort) {
+    return ((hostshort & 0xFF) << 8) | ((hostshort >> 8) & 0xFF);
+}
+
+// Implementación básica de htonl
+static uint32_t my_htonl(uint32_t hostlong) {
+    return ((hostlong & 0xFF) << 24) | 
+           (((hostlong >> 8) & 0xFF) << 16) |
+           (((hostlong >> 16) & 0xFF) << 8) |
+           ((hostlong >> 24) & 0xFF);
+}
+
+// Implementación básica de inet_pton para IPv4
+static int my_inet_pton(int af, const char *src, void *dst) {
+    if (af != AF_INET) return -1;
+    
+    uint32_t addr = 0;
+    int octet = 0;
+    int dots = 0;
+    
+    while (*src) {
+        if (*src >= '0' && *src <= '9') {
+            octet = octet * 10 + (*src - '0');
+            if (octet > 255) return 0;
+        } else if (*src == '.') {
+            if (dots >= 3) return 0;
+            addr = (addr << 8) | octet;
+            octet = 0;
+            dots++;
+        } else {
+            return 0;
+        }
+        src++;
+    }
+    
+    if (dots != 3) return 0;
+    addr = (addr << 8) | octet;
+    *(uint32_t*)dst = my_htonl(addr);
+    return 1;
+}
+
+// Función principal simplificada
+void _start() {
+    const char *broker_ip = "127.0.0.1";
+    int broker_port = 9000;
+    
+    // Configurar topic y puerto según el tipo de publisher
+    const char *topic;
+    int publisher_port;
+    
+    if (PUBLISHER2) {
+        topic = "basquet";
+        publisher_port = 53552;
+    } else {
+        topic = "futbol";
+        publisher_port = 36760;
+    }
+    
+    // Mensajes del Publisher 1 (exactamente 10)
+    const char *messages1[] = {
+        "Gol de Equipo A al minuto 15",
+        "Tarjeta amarilla al jugador 10",
+        "Cambio: jugador 7 entra por jugador 21",
+        "Gol de Equipo B al minuto 32",
+        "Corner para Equipo A",
+        "Tarjeta roja al jugador 5",
+        "Gol de Equipo A al minuto 45",
+        "Primer tiempo terminado",
+        "Segundo tiempo iniciado",
+        "Gol de Equipo B al minuto 67"
+    };
+    
+    // Mensajes del Publisher 2 (básquet - exactamente 10)
+    const char *messages2[] = {
+        "Canasta de 3 puntos de Equipo A",
+        "Falta personal al jugador 15",
+        "Cambio: jugador 8 entra por jugador 12",
+        "Canasta de 2 puntos de Equipo B",
+        "Rebote defensivo de Equipo A",
+        "Falta técnica al jugador 5",
+        "Canasta de 3 puntos de Equipo A",
+        "Primer cuarto terminado",
+        "Segundo cuarto iniciado",
+        "Canasta de 2 puntos de Equipo B"
+    };
+    
+    // Usar mensajes según el publisher
+    const char **messages = PUBLISHER2 ? messages2 : messages1;
+    const char *publisher_name = PUBLISHER2 ? "Publisher2" : "Publisher1";
+    int num_messages = 10;
+
+    // Crear socket UDP
+    int sockfd = my_socket(AF_INET, SOCK_DGRAM, 0);
+    if (sockfd < 0) {
+        my_exit(1);
+    }
+
+    // Vincular a puerto específico del publisher
+    struct sockaddr_in local;
+    my_memset(&local, 0, sizeof(local));
+    local.sin_family = AF_INET;
+    local.sin_addr = my_htonl(INADDR_ANY);
+    local.sin_port = my_htons(publisher_port);
+    if (my_bind(sockfd, &local, sizeof(local)) < 0) {
+        my_exit(1);
+    }
+
+    // Configurar dirección del broker
+    struct sockaddr_in broker;
+    my_memset(&broker, 0, sizeof(broker));
+    broker.sin_family = AF_INET;
+    broker.sin_port = my_htons(broker_port);
+    my_inet_pton(AF_INET, broker_ip, &broker.sin_addr);
+
+    // Enviar múltiples mensajes
+    for (int i = 0; i < num_messages; i++) {
+        char buf[MAX_DATAGRAM];
+        int pos = 0;
+        
+        // "PUB "
+        buf[pos++] = 'P';
+        buf[pos++] = 'U';
+        buf[pos++] = 'B';
+        buf[pos++] = ' ';
+        
+        // topic
+        const char *t = topic;
+        while (*t) {
+            buf[pos++] = *t++;
+        }
+        
+        // "|"
+        buf[pos++] = '|';
+        
+        // message
+        const char *m = messages[i];
+        while (*m) {
+            buf[pos++] = *m++;
+        }
+        
+        buf[pos] = 0;
+
+        // Enviar mensaje
+        my_sendto(sockfd, buf, pos, 0, &broker, sizeof(broker));
+        
+        my_write(1, publisher_name, my_strlen(publisher_name));
+        my_write(1, " - Message sent: ", 18);
+        my_write(1, messages[i], my_strlen(messages[i]));
+        my_write(1, "\n", 1);
+        
+        // Pequeña pausa entre mensajes
+        for (volatile int j = 0; j < 1000000; j++);
+    }
+    
+    my_write(1, publisher_name, my_strlen(publisher_name));
+    my_write(1, " - All messages sent\n", 22);
+    my_exit(0);
 }
