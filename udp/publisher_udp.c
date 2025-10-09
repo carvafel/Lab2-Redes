@@ -174,32 +174,32 @@ void _start() {
         publisher_port = 36760;
     }
     
-    // Mensajes del Publisher 1 (exactamente 10)
+    // Mensajes del Publisher 1
     const char *messages1[] = {
-        "Gol de Equipo A al minuto 15",
-        "Tarjeta amarilla al jugador 10",
-        "Cambio: jugador 7 entra por jugador 21",
-        "Gol de Equipo B al minuto 32",
-        "Corner para Equipo A",
-        "Tarjeta roja al jugador 5",
-        "Gol de Equipo A al minuto 45",
-        "Primer tiempo terminado",
-        "Segundo tiempo iniciado",
-        "Gol de Equipo B al minuto 67"
+        "¡GOL! Colombia 1-0 Argentina minuto 41' - Freddy Rincón tras asistencia del 'Pibe' Valderrama",
+        "Tarjeta amarilla a Diego Simeone por falta dura",
+        "Cambio: Argentina - Maradona sale, Batistuta entra",
+        "¡GOL! Colombia 2-0 Argentina minuto 49' - Faustino Asprilla con tijera eludiendo a Borelli",
+        "Tarjeta roja a Borelli por falta sobre Asprilla",
+        "¡GOL! Colombia 3-0 Argentina minuto 72' - Freddy Rincón de primera tras centro de Álvarez",
+        "Primer tiempo terminado - Colombia domina 2-0",
+        "Segundo tiempo iniciado - Argentina busca reacción desesperada",
+        "¡GOL! Colombia 4-0 Argentina minuto 74' - Faustino Asprilla con globito bañando a Goycochea",
+        "¡GOL! Colombia 5-0 Argentina minuto 84' - Adolfo Valencia tras pase de Asprilla"
     };
     
-    // Mensajes del Publisher 2 (básquet - exactamente 10)
+    // Mensajes del Publisher 2
     const char *messages2[] = {
-        "Canasta de 3 puntos de Equipo A",
-        "Falta personal al jugador 15",
-        "Cambio: jugador 8 entra por jugador 12",
-        "Canasta de 2 puntos de Equipo B",
-        "Rebote defensivo de Equipo A",
-        "Falta técnica al jugador 5",
-        "Canasta de 3 puntos de Equipo A",
-        "Primer cuarto terminado",
-        "Segundo cuarto iniciado",
-        "Canasta de 2 puntos de Equipo B"
+        "¡TRIPLE! LeBron James - Lakers 3-0 Gators",
+        "Falta personal a Anthony Davis",
+        "Cambio: Russell Westbrook sale, Austin Reaves entra",
+        "¡DUNK! Anthony Davis - Lakers 5-2 Gators",
+        "Rebote defensivo de LeBron James",
+        "Falta técnica a Bam Adebayo por protesta",
+        "¡TRIPLE! Austin Reaves - Lakers 8-4 Gators",
+        "Primer cuarto terminado - Lakers lideran 8-4",
+        "Segundo cuarto iniciado - Gators buscan reacción",
+        "¡TRIPLE! LeBron James - Lakers 11-6 Gators"
     };
     
     // Usar mensajes según el publisher
